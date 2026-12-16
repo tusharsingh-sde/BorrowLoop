@@ -1,0 +1,4 @@
+project-includes = ["backend"]
+project-excludes = ["frontend", ".venv", "build", "dist"]
+search-path = ["backend"]
+python-interpreter-path = 'C:\Users\tstus\AppData\Local\Programs\Python\Python312\python.exe'
