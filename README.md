@@ -1,166 +1,227 @@
-# BorrowLoop — Campus & Community Resource Sharing
+# BorrowLoop
 
-**BorrowLoop** is a trust-first peer-to-peer campus resource-sharing web application built to solve **discovery, accountability, physical handover reliability, and participation incentives**—not a generic CRUD listing board.
+**Peer-to-peer resource sharing for campuses and residential communities.** Borrow a calculator, textbook or racket from someone in your hostel instead of buying one.
 
----
+Listing items is the easy part. BorrowLoop focuses on what happens after: who gets the item, whether it was actually handed over, and what it costs to flake.
 
-## 1. Problem & Product Differentiation
+> **Status:** hackathon prototype, intended for local demo use. Read [Known limitations](#known-limitations) before deploying it anywhere.
 
-Occasionally used campus items (scientific calculators, textbooks, sports gear, precision tools, USB-C hubs) sit idle in hostel rooms while nearby peers struggle to discover or reliably borrow them. BorrowLoop addresses both supply and trust through four core mechanisms:
+![Marketplace](docs/screenshots/marketplace.png)
 
-1. **Karma / Trust Economy (`>= 40` Borrow Gate):**
-   - Every student starts with **100 Karma**.
-   - **Participate & Lend:** `+5` Karma on your first 3 listed items (anti-farming cap); `+15` Karma on completing a lend.
-   - **Reliability Incentives:** `+10` Karma for on-time returns; `-20` Karma for overdue returns; `-20` Karma for cancelling after approval; `-30` Karma for returning an item damaged.
-   - **Accountability Gate & Priority:** Users below **40 Karma** are blocked (`403`) from borrowing until they rebuild trust by lending or listing items. Incoming `PENDING` requests are prioritized by borrower Karma score.
+<details>
+<summary><b>Dashboard screenshot</b></summary>
 
-2. **4-Digit OTP Physical Handover:**
-   - Approving a request transitions the item to `RESERVED` and generates a random **4-digit `handover_otp`** visible only to the borrower in **My Dashboard**.
-   - The item moves to `BORROWED` (`ACTIVE` request) only when the borrower meets the owner physically and the owner enters the 4-digit OTP.
+![Dashboard](docs/screenshots/dashboard.png)
 
-3. **Anti-Flake Post-Approval Cancellation:**
-   - Prevents `RESERVED` deadlocks when a pickup falls through: cancelling a `PENDING` request costs `0` Karma (borrower only), while cancelling an `APPROVED` request unlocks the item back to `AVAILABLE`, clears the OTP, and deducts `-20` Karma from whichever party flaked.
+</details>
 
-4. **Return Condition Inspection, `MAINTENANCE` State & Borrower Disputes:**
-   - Owners inspect returned items as `GOOD` or `DAMAGED` (requiring a `>= 5`-char `damage_note`). Damaged returns penalize the borrower `-30` Karma (overriding on-time bonuses) and automatically lock the item in `MAINTENANCE` until the owner repairs it and clicks **Mark Fixed & Available**.
-   - Borrowers can file a **Dispute Claim** (`POST /api/requests/{req_id}/dispute`) on a `DAMAGED` return with a reason (`>= 5` chars) to flag it for community review without blocking item maintenance.
-
-5. **Profile Settings, Privacy Controls & Verified Complaint Box:**
-   - **Profile Settings (`GET/PATCH /api/profile/me`):** Users can upload a compressed `.webp` DP, set a unique `@username`, update college/address/bio, toggle public phone visibility (`show_phone`), and toggle Karma visibility (`show_karma`)—with a strict accountability block preventing `< 40` Karma accounts from hiding their score.
-   - **Complaint & Rating Box (`POST/GET /api/complaints`):** Users can tag any member via `@username` autocomplete, submit a 1–5 star rating, select an issue category, and upload a `.webp` screenshot proof. Backend rejects self-reports and flags each report as **Verified Transaction** or **Unverified Report** based on actual borrow history inside the private **Complaints** Dashboard tab.
+**Contents:** [How it works](#how-it-works) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Design decisions](#design-decisions) · [Known limitations](#known-limitations) · [Roadmap](#roadmap)
 
 ---
 
-## 2. Tech Stack
+## How it works
 
-- **Backend (`backend/`):** Python 3.12, FastAPI, SQLAlchemy, SQLite (`backend/borrowloop.db`), Pydantic v2, Pillow (`.webp` image pipeline & `/uploads` static mount), JWT (`python-jose`, `passlib[bcrypt]`).
-- **Frontend (`frontend/`):** React 18, Vite, Tailwind CSS, Axios, Lucide Icons.
+### Borrow lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: borrower sends request
+    PENDING --> APPROVED: owner approves (item RESERVED)
+    PENDING --> REJECTED: owner rejects, or another request wins
+    PENDING --> CANCELLED: borrower cancels (free)
+    APPROVED --> ACTIVE: owner enters borrower's OTP (item BORROWED)
+    APPROVED --> CANCELLED: either side cancels, -20 (item AVAILABLE)
+    ACTIVE --> RETURNED: owner confirms return
+    RETURNED --> [*]
+```
+
+- **Approval** reserves the item, rejects competing pending requests in the same transaction, and issues a 4-digit handover OTP that only the borrower can see.
+- **Handover** is recorded only when the owner enters that OTP.
+- **Return** is inspected by the owner. `GOOD` makes the item `AVAILABLE` again. `DAMAGED` requires a note, moves the item to `MAINTENANCE` until the owner marks it fixed, and lets the borrower file a dispute.
+
+### Karma
+
+Every new account starts at 100. Each change is written to a per-user ledger.
+
+| Event | Who | Karma |
+| :--- | :--- | ---: |
+| Registration | New user | +100 |
+| Listing an item (first 3 only) | Owner | +5 |
+| Lend completed | Owner | +15 |
+| Returned on or before the end date, undamaged | Borrower | +10 |
+| Returned late, undamaged | Borrower | −20 |
+| Returned damaged (replaces the on-time or late result) | Borrower | −30 |
+| Cancelling after approval | Whoever cancels | −20 |
+
+Below **40** Karma, a user cannot send borrow requests and cannot hide their score.
+
+### Reports and ratings
+
+Users can report another member by `@username` with a 1–5 rating, a category and an optional screenshot. A report is labelled **Verified Transaction** if the two users share any borrow request, otherwise **Unverified Report** (see the limitation on this label below).
 
 ---
 
-## 3. Setup & Run Instructions
+## Architecture
 
-### Prerequisites
-- Python 3.10+ (tested on Python 3.12)
-- Node.js 18+ & npm
+```mermaid
+flowchart LR
+    UI["React 18 + Vite SPA"] -- "JSON over HTTP, JWT bearer" --> API["FastAPI"]
+    API -- SQLAlchemy --> DB[("SQLite (WAL)")]
+    API -- "Pillow to WebP" --> FS[["Local uploads/"]]
+```
 
-### Terminal 1 — Start Backend (`http://127.0.0.1:8000`)
+| Layer | Technology |
+| :--- | :--- |
+| API | FastAPI, Pydantic v2 |
+| Data | SQLAlchemy 2.x, SQLite |
+| Auth | JWT (HS256, 7-day expiry), bcrypt |
+| Media | Pillow: EXIF rotation, resize to fit 800×600, WebP |
+| Web | React 18, Vite 5, Tailwind CSS 3, Axios, Lucide |
+
+```text
+backend/
+  main.py        Routes, state transitions, Karma rules, startup migrations
+  models.py      User, Item, BorrowRequest, KarmaLog, Complaint
+  schemas.py     Request and response validation
+  auth.py        Password hashing and JWT
+  database.py    Engine, session, SQLite pragmas
+  seed.py        Demo users, items and generated images
+frontend/src/
+  App.jsx        Top-level state
+  api.js         API client
+  components/    Marketplace, Dashboard and modals
+```
+
+---
+
+## Quick start
+
+**Requirements:** Python 3 and Node.js 18+. Verified with Python 3.13 and Node 22.
+
+### 1. Backend
+
 ```bash
 cd backend
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 uvicorn main:app --reload --port 8000
 ```
-- Interactive Swagger API Docs: `http://127.0.0.1:8000/docs`
-- SQLite database (`backend/borrowloop.db`) is automatically created and seeded on first startup.
 
-### Terminal 2 — Start Frontend (`http://localhost:5173`)
+API docs are at <http://127.0.0.1:8000/docs>, the health check at `/api/health`. The first start creates the SQLite database and seeds demo data.
+
+### 2. Frontend
+
+In a second terminal:
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-- Open `http://localhost:5173` in your browser.
+
+Open <http://localhost:5173>.
+
+### Demo accounts
+
+Seeded whenever `APP_ENV` is not `production`. Use the **Demo** switcher in the bottom-left corner, or log in with password `pass123`.
+
+| Email | Karma | Shows |
+| :--- | ---: | :--- |
+| `aarav@campus.edu` | 125 | A lender with an incoming request |
+| `priya@campus.edu` | 110 | A borrower with a pending request |
+| `kabir@campus.edu` | 35 | The below-40 borrowing block |
 
 ---
 
-## 4. Pre-Seeded Demo Accounts
+## Configuration
 
-Use the floating **Demo Persona** switcher in the bottom-left corner (no password typing needed), or sign in manually via **Login / Register** with password `pass123`:
+The backend does **not** load `.env` on its own. Copy `backend/.env.example` to `backend/.env`, then pass it explicitly:
 
-| Student | Email | Hostel Block | Starting Karma | Role in Demo |
-| --- | --- | --- | --- | --- |
-| **Aarav Sharma** (`@aarav`) | `aarav@campus.edu` | `Block A` | `125` (Trusted) | Primary lender (`show_phone=True`), 5 items & 1 incoming request from Priya |
-| **Priya Verma** (`@priya`) | `priya@campus.edu` | `Block C` | `110` (Trusted) | Borrower & lender (`show_phone=False`), 3 items, 1 pending request & 1 filed report |
-| **Kabir Singh** (`@kabir`) | `kabir@campus.edu` | `Block B` | `35` (Restricted `<40`) | Demonstrates `<40` Karma borrow gate & Hide-Karma block (`400`) |
-
----
-
-## 5. Architecture Overview
-
-```text
-borrowloop/
-├── backend/
-│   ├── auth.py          # JWT HS256 token creation/verification & bcrypt hashing
-│   ├── database.py      # SQLAlchemy SQLite engine (WAL mode, busy_timeout=5000, FK=ON)
-│   ├── main.py          # FastAPI app, lifespan seeding/migration, WebP uploads, health & 23 REST endpoints
-│   ├── models.py        # User (with privacy/profile), Item, BorrowRequest, KarmaLog, Complaint models
-│   ├── schemas.py       # Pydantic v2 validation & response contracts
-│   ├── seed.py          # Idempotent demo users, 8 campus items, 13 local .webp assets & karma ledger
-│   ├── uploads/seed/    # 8 seeded item .webp cards + 5 category fallback .webp assets
-│   ├── .env.example     # Backend environment config template
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── api.js                       # Axios instance (VITE_API_URL), FormData upload, resolveImageUrl & error parser
-│   │   ├── App.jsx                      # App state, auto demo-login, filters & toast stack
-│   │   ├── main.jsx                     # Root mount wrapped in ErrorBoundary
-│   │   ├── utils/format.js              # Date helpers, urgency badges, Karma tiers & status constants
-│   │   └── components/
-│   │       ├── ErrorBoundary.jsx        # React crash recovery UI with Reload & Try Again
-│   │       ├── Navbar.jsx               # Sticky header, user menu dropdown, mobile bottom nav & Demo Persona switcher
-│   │       ├── Marketplace.jsx          # Search, filters, .webp item cards & Public Profile preview modal
-│   │       ├── Dashboard.jsx            # Thumbnails, OTP handover, Cancel, Return inspection, Maintenance, Dispute, Complaints & Karma ledger
-│   │       ├── ProfileSettingsModal.jsx # WebP DP upload, @username, phone/Karma privacy toggles & bio
-│   │       ├── ComplaintModal.jsx       # @username autocomplete, 1-5 star rating & WebP proof screenshot upload
-│   │       ├── BorrowRequestModal.jsx   # Date selection & purpose submission
-│   │       ├── ListItemModal.jsx        # Photo upload (auto-WebP) & listing creation (+5 Karma)
-│   │       ├── AuthModal.jsx            # Sign In / Register
-│   │       ├── Badges.jsx               # Color-coded Item, Request, Category & Karma badges
-│   │       └── Toast.jsx                # Live backend error/success banner stack
-│   ├── .env.example                     # Frontend VITE_API_URL config template
-│   ├── package.json
-│   ├── tailwind.config.js
-│   └── vite.config.js
-├── .gitignore
-└── README.md
+```bash
+uvicorn main:app --env-file .env --port 8000
 ```
 
----
+The frontend (Vite) reads `frontend/.env` automatically.
 
-## 6. Edge Cases & State Machine Rules Enforced
-
-1. **Self-Borrow Block (`400`):** Owners cannot request their own listed items.
-2. **Low-Karma Gate (`403`):** Users with `karma_score < 40` are blocked from borrowing (`"Minimum 40 Karma required to borrow items"`).
-3. **Availability Lock (`400`):** Items in `RESERVED`, `BORROWED`, or `MAINTENANCE` state cannot be requested.
-4. **Date Validation (`400`):** Rejects `start_date < today` and `end_date < start_date`.
-5. **Duplicate Request Guard (`400`):** Prevents multiple `PENDING`/`APPROVED`/`ACTIVE` requests by the same user on the same item.
-6. **Atomic Single-Winner Lock (`409`):** Approving one request executes conditional SQL `UPDATE` statements (`Item.status == "AVAILABLE"`, `BorrowRequest.status == "PENDING"`) raising `409` on concurrent conflicts, generates a 4-digit `handover_otp`, and atomically marks competing `PENDING` requests as `REJECTED` in one DB commit.
-7. **OTP Handover Guard (`400`):** `confirm-handover` rejects mismatched OTPs and keeps the OTP hidden from owner responses.
-8. **Active Item Delete Protection (`400`):** Owners cannot delete items in `RESERVED` or `BORROWED` status (allowed only for `AVAILABLE` or `MAINTENANCE`).
-9. **Anti-Flake Cancellation (`400`/`403`):** `PENDING` cancellation (borrower only, `0` penalty); `APPROVED` cancellation (borrower or owner, unlocks item to `AVAILABLE`, clears OTP, `-20` Karma penalty logged).
-10. **Damaged Return, Maintenance & Dispute Flow:** `DAMAGED` return requires a `>= 5`-char `damage_note`, deducts `-30` Karma from the borrower (even if on time), sets item to `MAINTENANCE`, and requires owner action (`PATCH /api/items/{id}/mark-available`) to restore availability. Borrowers can submit one dispute (`POST /api/requests/{id}/dispute`) logged for community review.
-11. **Listing Karma Cap:** Only the first 3 listed items per user earn `+5` Karma (`karma_awarded: 5 | 0`), preventing spam listing Karma farming.
-12. **Hide-Karma Accountability Guard (`400`) & Phone Privacy:** Restricted users (`< 40` Karma) are blocked from hiding their Karma score; public profiles & Marketplace cards strictly respect `show_phone` and `show_karma`.
-13. **Anti-Abuse Complaint Verification:** Self-reports are rejected (`400`), `@username` lookups return `404` when missing, and reports carry a server-verified `Verified Transaction` vs `Unverified Report` badge inside the private Dashboard `Complaints` tab.
+| Variable | Default | Notes |
+| :--- | :--- | :--- |
+| `APP_ENV` | `development` | `production` disables demo seeding and enforces a strong secret |
+| `BORROWLOOP_SECRET_KEY` | public dev key | In production: required, 32+ characters |
+| `ENABLE_DEMO_LOGIN` | on outside production | Passwordless login. Never enable on a public host |
+| `CORS_ORIGINS` | `localhost:5173`, `127.0.0.1:5173` | Comma-separated; `*` is ignored |
+| `BORROWLOOP_DB_PATH` | `backend/borrowloop.db` | SQLite file location |
+| `DATABASE_URL` | unset | Overrides SQLite. PostgreSQL is untested and no driver is installed |
+| `BORROWLOOP_UPLOADS_DIR` | `backend/uploads` | Needs persistent storage when deployed |
+| `VITE_API_URL` | `http://127.0.0.1:8000` | Backend base URL |
+| `VITE_ENABLE_DEMO` | on in the dev server | Controls the demo switcher and auto-login |
 
 ---
 
-## 7. Environment Variables & Production Notes
+## API
 
-Reference templates are provided in [backend/.env.example](backend/.env.example) and [frontend/.env.example](frontend/.env.example).
+All routes are under `/api`. Routes marked 🔒 need `Authorization: Bearer <token>`.
 
-### Backend Environment Variables
-- `APP_ENV`: `development` (default) or `production`.
-- `BORROWLOOP_SECRET_KEY`: JWT signing secret. **Startup fails fast (`RuntimeError`)** if `APP_ENV=production` and this variable is missing, left on the dev/placeholder value, or shorter than 32 characters.
-- `CORS_ORIGINS`: Comma-separated allowed origins (defaults to `http://localhost:5173,http://127.0.0.1:5173`; wildcard `*` is stripped).
-- `ENABLE_DEMO_LOGIN`: Enables/disables `POST /api/auth/demo-login/{user_id}` (`true` by default in `development`; `false` by default in `production` -> returns HTTP `403`).
-- `BORROWLOOP_DB_PATH` / `DATABASE_URL` / `BORROWLOOP_UPLOADS_DIR`: Optional storage overrides (SQLite `PRAGMA` migrations and demo seeding are skipped automatically when `DATABASE_URL` targets Postgres or `APP_ENV=production`).
+| Area | Endpoints |
+| :--- | :--- |
+| Health | `GET /health` |
+| Auth | `POST /auth/register` · `POST /auth/login` · `POST /auth/demo-login/{user_id}` (dev only) |
+| Users | `GET /users` · `GET /users/public/{user_id}` · 🔒 `GET, PATCH /profile/me` |
+| Items | `GET /items` · 🔒 `POST /items` · 🔒 `DELETE /items/{id}` · 🔒 `PATCH /items/{id}/mark-available` |
+| Uploads | 🔒 `POST /uploads/image` (max 5 MB) |
+| Borrowing | 🔒 `POST /items/{id}/request` · 🔒 `PATCH /requests/{id}/approve` · 🔒 `PATCH /requests/{id}/reject` |
+| | 🔒 `POST /requests/{id}/cancel` · `confirm-handover` · `confirm-return` · `dispute` |
+| Dashboard | 🔒 `GET /dashboard` |
+| Reports | 🔒 `GET, POST /complaints` |
 
-### Frontend Environment Variables
-- `VITE_API_URL`: Backend base URL (defaults to `http://127.0.0.1:8000`, trailing slashes trimmed).
-- `VITE_ENABLE_DEMO`: Enables/disables the floating **Demo Persona** switcher, auto demo-login, and demo password hints (defaults to `true` in Vite dev; set `false` for production builds).
+---
 
-### Health Check & Security Headers
-- `GET /api/health` executes `SELECT 1` against the configured database and returns `{"status": "ok", "env": ..., "db": "connected"}` (`503` on DB failure).
-- HTTP responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`, with unhandled `500` errors masked cleanly (`{"detail": "Internal server error"}`).
+## Design decisions
 
-### Before Public Cloud Deployment
-- **Database:** Switch from local SQLite (`borrowloop.db`) to managed PostgreSQL (e.g., Neon/Supabase) with Alembic migrations and row-level locking (`SELECT ... FOR UPDATE`).
-- **Media Storage:** Move `backend/uploads/` `.webp` files to durable object storage (S3, Cloudflare R2, or Supabase Storage) so container restarts do not erase uploaded photos/proofs.
-- **Edge Security:** Add reverse-proxy HTTPS termination and rate limiting on `/api/auth/*`, `/api/uploads/image`, and `/api/complaints`.
+| Decision | Why | Cost |
+| :--- | :--- | :--- |
+| Conditional `UPDATE ... WHERE status = ?` on approve, cancel and return | A stale transition returns `409` instead of applying twice, without explicit locks | Only protects the paths that use it; reject and handover do not yet |
+| SQLite in WAL mode | No infrastructure, readers do not block the writer | One writer at a time, one host |
+| Karma as a stored score plus a ledger | Cheap reads with an audit trail | The two can drift if a write path skips the ledger |
+| OTP at handover | Cheap proof of an in-person exchange, no hardware | Only as strong as its attempt limit, which is missing today |
+| Images on local disk | Simplest option for a demo | Lost on ephemeral hosts |
+
+---
+
+## Known limitations
+
+**Security**
+
+- Demo login accepts any user ID and is enabled unless `APP_ENV=production`.
+- Outside production the JWT secret falls back to a value that is public in this repository.
+- The handover OTP has no attempt limit, so an owner can guess it without meeting the borrower.
+- A user's address is visible on their public profile without login.
+- There is no rate limiting.
+
+**Correctness under concurrent requests**
+
+- Approve racing reject can leave an item stuck in `RESERVED`.
+- Cancel racing handover can both succeed.
+- The 3-listing bonus cap and the duplicate-request check can be bypassed.
+
+**Trust model**
+
+- A request that was cancelled or rejected still earns the **Verified Transaction** label.
+- Two cooperating accounts can farm Karma through repeated same-day loans.
+- Lateness is judged by when the owner confirms the return, using the server's date.
+- Disputes are recorded but nobody can resolve them.
+- Deleting an item also deletes its borrow history.
+
+**Engineering**
+
+- No automated tests, database migration tool or pinned Python versions.
+
+---
+
+## Roadmap
+
+1. Lock down auth: opt-in demo login limited to seeded accounts, no default secret, private address.
+2. Cap OTP attempts and apply guarded updates to every state transition.
+3. Add `pytest` coverage for the lifecycle, Karma rules and the races above.
+4. Count only completed handovers as verified, and limit Karma between the same pair of users.
+5. Before any public deployment: PostgreSQL with Alembic, object storage, rate limiting and a moderation queue.

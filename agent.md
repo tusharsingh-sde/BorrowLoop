@@ -6,7 +6,7 @@ Build **BorrowLoop**, a campus & residential community resource-sharing web appl
 - **4-Digit OTP Physical Handover:** Approving a borrow request reserves the item and generates a 4-digit `handover_otp`. The item transitions to `BORROWED` only when the owner verifies the borrower's OTP at physical pickup.
 
 ## 2. Locked Tech Stack
-- **Backend (`backend/`):** Python, FastAPI, SQLAlchemy, SQLite (`backend/borrowloop.db`), Pydantic, Pillow (`.webp` image optimization & static `/uploads`), JWT (`python-jose`, `passlib[bcrypt]`). Port: `8000`.
+- **Backend (`backend/`):** Python, FastAPI, SQLAlchemy, SQLite (`backend/borrowloop.db`), Pydantic, Pillow (`.webp` image optimization & static `/uploads`), JWT (`PyJWT`, `passlib[bcrypt]`). Port: `8000`.
 - **Frontend (`frontend/`):** React (Vite), Tailwind CSS, Lucide Icons, Axios. Port: `5173`.
 
 ## 3. Database Schema (Single Source of Truth)
