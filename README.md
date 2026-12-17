@@ -116,6 +116,16 @@ npm run dev
 
 Open <http://localhost:5173>.
 
+### Run with Docker Compose
+
+Alternatively, build and start both services in containers:
+
+```bash
+docker compose up --build
+```
+
+Then open <http://localhost:5173> (API docs at <http://localhost:8000/docs>). SQLite data and uploaded `.webp` media persist across restarts in the `borrowloop_data` and `borrowloop_uploads` named volumes.
+
 ### Demo accounts
 
 Seeded whenever `APP_ENV` is not `production`. Use the **Demo** switcher in the bottom-left corner, or log in with password `pass123`.

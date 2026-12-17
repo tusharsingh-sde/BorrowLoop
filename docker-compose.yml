@@ -1,0 +1,47 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: development
+      ENABLE_DEMO_LOGIN: "true"
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      BORROWLOOP_DB_PATH: /app/data/borrowloop.db
+      BORROWLOOP_UPLOADS_DIR: /app/uploads
+    volumes:
+      - borrowloop_data:/app/data
+      - borrowloop_uploads:/app/uploads
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; resp = urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3); sys.exit(0 if resp.status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:8000
+        VITE_ENABLE_DEMO: "true"
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  borrowloop_data:
+  borrowloop_uploads:
