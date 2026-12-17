@@ -2,20 +2,14 @@
 
 **Peer-to-peer resource sharing for campuses and residential communities.** Borrow a calculator, textbook or racket from someone in your hostel instead of buying one.
 
+> **Build Context & Proof of Work**  
+> BorrowLoop was built from a real-world problem statement assigned during an on-campus technical hiring sprint under a strict **2-hour AI-assisted build constraint**. Following the initial timeboxed sprint, the codebase underwent a full engineering review—adding atomic SQL concurrency locks, privacy guardrails, a 15-test security suite, and SAST/DAST/CVE remediation.
+
 Listing items is the easy part. BorrowLoop focuses on what happens after: who gets the item, whether it was actually handed over, and what it costs to flake.
 
 > **Status:** hackathon prototype, intended for local demo use. Read [Known limitations](#known-limitations) before deploying it anywhere.
 
-![Marketplace](docs/screenshots/marketplace.png)
-
-<details>
-<summary><b>Dashboard screenshot</b></summary>
-
-![Dashboard](docs/screenshots/dashboard.png)
-
-</details>
-
-**Contents:** [How it works](#how-it-works) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Design decisions](#design-decisions) · [Security audit](#security-audit--verification) · [Known limitations](#known-limitations) · [Roadmap](#roadmap)
+**Contents:** [How it works](#how-it-works) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Design decisions](#design-decisions) · [Security Audit & Verification](#security-audit--verification) · [Known limitations](#known-limitations) · [Roadmap](#roadmap)
 
 ---
 
@@ -232,7 +226,7 @@ Verified locally across static analysis, dependency CVEs, secret scanning, live 
 
 **Engineering**
 
-- Automated backend security & abuse-resistance tests exist (`backend/tests/test_security.py`, 15 tests), while full frontend E2E tests (Playwright), a GitHub Actions CI pipeline, a database migration tool, and pinned Python versions are not yet set up.
+- Automated backend security & abuse-resistance tests exist (`backend/tests/test_security.py`, `15` passing tests covering IDOR, JWT tampering, path traversal, upload validation, PII privacy, and concurrency), while full frontend E2E tests (Playwright), a GitHub Actions CI pipeline, a database migration tool, and pinned Python versions are not yet set up.
 
 ---
 
