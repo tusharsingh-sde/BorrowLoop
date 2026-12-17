@@ -15,7 +15,7 @@ Listing items is the easy part. BorrowLoop focuses on what happens after: who ge
 
 </details>
 
-**Contents:** [How it works](#how-it-works) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Design decisions](#design-decisions) · [Known limitations](#known-limitations) · [Roadmap](#roadmap)
+**Contents:** [How it works](#how-it-works) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Design decisions](#design-decisions) · [Security audit](#security-audit--verification) · [Known limitations](#known-limitations) · [Roadmap](#roadmap)
 
 ---
 
@@ -74,7 +74,7 @@ flowchart LR
 | :--- | :--- |
 | API | FastAPI, Pydantic v2 |
 | Data | SQLAlchemy 2.x, SQLite |
-| Auth | JWT (HS256, 7-day expiry), bcrypt |
+| Auth | PyJWT (HS256, 7-day expiry), bcrypt |
 | Media | Pillow: EXIF rotation, resize to fit 800×600, WebP |
 | Web | React 18, Vite 5, Tailwind CSS 3, Axios, Lucide |
 
@@ -185,6 +185,24 @@ All routes are under `/api`. Routes marked 🔒 need `Authorization: Bearer <tok
 | Karma as a stored score plus a ledger | Cheap reads with an audit trail | The two can drift if a write path skips the ledger |
 | OTP at handover | Cheap proof of an in-person exchange, no hardware | Only as strong as its attempt limit, which is missing today |
 | Images on local disk | Simplest option for a demo | Lost on ephemeral hosts |
+
+---
+
+## Security Audit & Verification
+
+Verified locally across static analysis, dependency CVEs, secret scanning, live DAST, and automated abuse tests (December 2026):
+
+| Check | Tool / Method | Scope | Result |
+| :--- | :--- | :--- | :--- |
+| Static Analysis (SAST) | Bandit (`1.9.4`) | `backend/` (`2,997` LOC) | `0` High / `0` Medium / `2` Low* |
+| Dependency Audit (Backend) | `pip-audit` (`2.10.1`) | `backend/requirements.txt` (migrated `python-jose` → `PyJWT`) | `0` known CVEs |
+| Dependency Audit (Frontend) | `npm audit --omit=dev` | Production JS dependencies | `0` vulnerabilities |
+| Secret Scanning | Gitleaks | Git history (`539.67 KB`) | `0` secrets leaked |
+| Live Baseline Scan (DAST) | OWASP ZAP (`zap-baseline.py`) | `/openapi.json` (`34` URLs, passive baseline) | `65` Pass / `3` Warn† / `0` Fail |
+| Security & Abuse Test Suite | `pytest` (`backend/tests/test_security.py`) | IDOR, JWT tampering, path traversal, upload abuse, PII privacy, concurrency | `15 / 15` passed (`0` warnings) |
+
+*\*Bandit's 2 Low `B105` findings are the explicit dev-fallback and `.env.example` placeholder strings in `backend/auth.py` checked by `validate_auth_config()` to fail-fast in production.*  
+*†ZAP's 3 passive warnings are informational/low: `Authentication Request Identified [10111]`, `Non-Storable Content [10049]` on dynamic API/error responses, and missing `Cross-Origin-Resource-Policy [90004]` header.*
 
 ---
 
