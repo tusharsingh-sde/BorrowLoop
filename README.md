@@ -232,7 +232,7 @@ Verified locally across static analysis, dependency CVEs, secret scanning, live 
 
 **Engineering**
 
-- No automated tests, database migration tool or pinned Python versions.
+- Automated backend security & abuse-resistance tests exist (`backend/tests/test_security.py`, 15 tests), while full frontend E2E tests (Playwright), a GitHub Actions CI pipeline, a database migration tool, and pinned Python versions are not yet set up.
 
 ---
 
